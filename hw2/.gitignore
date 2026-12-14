@@ -1,0 +1,18 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+.env
+data
+
+
+final_code_draft.ipynb
+final_plots_without_models.ipynb
+load_old.sql

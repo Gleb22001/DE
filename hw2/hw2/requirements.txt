@@ -1,0 +1,9 @@
+
+apache-airflow==2.10.0
+pendulum
+psycopg2-binary
+pandas
+numpy
+
+# --- Зависимости для (datagen.py) ---
+Faker>=13.12.0

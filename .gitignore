@@ -1,0 +1,13 @@
+logs/
+hw2/logs/
+hw1/.env
+hw1/.venv
+hw2/.venv
+hw1/data/
+hw2/.env
+hw2/hw2/.env
+hw2/init/data/df.csv
+hw2/notebooks/data/
+Sparkov_Data_Generation/.venv
+__pycache__/
+*.pyc

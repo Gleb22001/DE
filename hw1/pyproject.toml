@@ -1,0 +1,25 @@
+[project]
+name = "hw1"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Gleb Lysenko", email = "kolco2_2001@yandex.ru" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "ipykernel>=7.4.0",
+    "kaggle>=2.2.5",
+    "numpy>=2.5.5",
+    "pandas>=3.1.2",
+    "psycopg2>=2.9.13",
+    "pydantic-settings>=2.16.3",
+    "python-dotenv>=1.2.4"
+]
+
+[project.scripts]
+hw1 = "hw1:main"
+
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14.0"]
+build-backend = "uv_build"
