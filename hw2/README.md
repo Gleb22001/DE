@@ -1,163 +1,169 @@
-# DE HW2 — пайплайн загрузки банковских транзакций (Airflow + Postgres)
+# ДЗ2. Хранилище банковских транзакций и оркестрация в Apache Airflow
 
-Пайплайн извлекает исходные CSV, раскладывает их по слоям **STG → ODS**
-и загружает в целевую БД под управлением Airflow. Воспроизводится одной
-командой через `docker compose`. CSV каждый раз получается генерацией данных скриптом datagen в папке Sparkov_Data_Generation.  Перед работой у вас должна  быть уже создана база данных, если необходимо, куда будут догружаться данные. Создать базу можно через docker-compose, лежащий в папке hw2 (но не в паке hw2\hw2). Первые данные можно скачать в ноутбуке etl в папке notebooks. docker-compose для запуска airflow лежит в папке hw2\hw2
+Пайплайн берёт CSV с транзакциями, раскладывает данные по слоям **STG -> ODS**
+и загружает их в PostgreSQL под управлением Airflow (DAG `hw2`).
 
-## 1. Архитектура и слои
+## 1. Связь с ДЗ1 и источник данных
 
-Пайплайн построен на декомпозиции DAG `hw2` (`hw2.py`). Задачи идут в
-порядке:
+- ДЗ1 (папка `hw1/`): модель данных по фрод-транзакциям и первая загрузка в PostgreSQL.
+- ДЗ2 (папка `hw2/`): та же предметная область, но загрузка автоматизирована в Airflow
+  с разбивкой на задачи, слоями, инкрементальной загрузкой и логом пакетов.
+- Источник: генератор Sparkov (`Sparkov_Data_Generation/datagen.py`).
+  DAG запускает его с параметрами `-n 40`, период `01-01-2022 .. 01-31-2022`.
+- Первичная (начальная) загрузка делается в ноутбуке `notebooks/etl.ipynb`
+  (в `load_log` это пакет `id=1`).
+
+## 2. DAG и декомпозиция
 
 ```
-gen_data → transform → create_table_all → load_data_totable
+gen_data -> transform -> create_table_all -> load_data_totable
 ```
 
 | Задача | Слой | Что делает |
 |---|---|---|
-| `gen_data` | source | Генерирует/кладёт исходные CSV (holders, cards, transactions, …) в `data/` |
-| `transform` | STG | Чистит и типизирует сырые данные |
-| `create_table_all` | DDL | Создаёт таблицы STG и ODS |
-| `load_data_totable` | ODS | Загружает подготовленные данные в целевые таблицы через `load.sql` и `log.sql` |
+| `gen_data` | source | Запускает datagen, объединяет CSV, сохраняет `transactions.csv` |
+| `transform` | подготовка | Типизирует поля, считает `age`, `trans_year/month/day/time`, `part_day`, делает `trans_num` уникальным внутри пакета |
+| `create_table_all` | STG | Выполняет `init.sql` (создание таблиц) и загружает CSV в STG-таблицу `all` через `COPY` |
+| `load_data_totable` | ODS | Выполняет `load.sql` (STG -> ODS) и `log.sql` (запись пакета в `load_log`, удаление STG) |
 
-### Слои и их назначение
+Параметры DAG: `schedule=None` (ручной запуск), `retries=2`, `retry_delay=5 c`,
+`execution_timeout=30 мин`, `max_active_runs=1`.
 
-**STG (staging)** — сырые данные после минимальной очистки: приведённые типы,
-обрезка пробелов, нормализация дат. Используется как «буфер» перед загрузкой
-в ODS. Перезаписывается полностью на каждом запуске.
+## 3. Слои данных
 
-**ODS (operational data store)** — целевые таблицы с суррогатными
-первичными ключами (`id` / `*_id`) и ограничениями.
+Схема движения данных:
 
-## 2. Модель данных
+```
+datagen (CSV) -> transform -> STG: "all" -> ODS: holders, cards, cities,
+                                                   merchants, categories,
+                                                   transactions, load_log
+```
 
-### STG-таблицы
+![схема](scema.png)
 
-В данном проекте используем одну таблицу `all`, в которую после предобработки загружаем сырые данные в неизменном виде, затем из этой таблицы заполнются все остальные (в том числе таблица с логами). Так как данные накапливаются,то после каждой загрузки таблица удалется.
+### STG (staging)
 
-### ODS-таблицы
-| Таблица | PK | Правило обновления |
+- Назначение: буфер для одного пакета данных после типизации.
+- Таблица: `all` (одна широкая таблица, затем из неё заполняются все таблицы ODS).
+- Поля и типы: `cc_num varchar(50)`, `merchant varchar(100)`, `category varchar(20)`,
+  `amt numeric(20,10)`, `first`, `last varchar(20)`, `gender varchar(1)` (M/F),
+  `street varchar(50)`, `city varchar(30)`, `state varchar(2)`, `zip int`,
+  `lat`, `long double`, `city_pop int`, `job varchar(100)`, `dob date`,
+  `trans_num varchar(100)`, `unix_time int`, `merch_lat`, `merch_long double`,
+  `is_fraud int`, `merch_zipcode double`, `age int`, `trans_year`, `trans_month`,
+  `trans_day int`, `trans_time time`, `part_day varchar(50)`.
+- Ключ: нет (буфер).
+- Гранулярность: одна строка = одна транзакция из пакета.
+- Обновление: таблица удаляется (`DROP TABLE "all"`) после загрузки в ODS и
+  создаётся заново в следующем запуске. Причина: STG используется только как временный
+  буфер одного пакета, накапливать в нём данные не нужно, а полная история хранится в ODS.
+
+### ODS (operational data store)
+
+| Таблица | Поля и типы | Ключи | Гранулярность | Обновление |
+|---|---|---|---|---|
+| `holders` | `id serial`, `first`, `last varchar(20)`, `job varchar(70)`, `gender varchar(1)`, `dob date`, `age int`, `zip int` | PK `id`; уникально `(first, last, job, gender, dob, zip)` | один держатель карты | INSERT новых, `ON CONFLICT DO NOTHING` |
+| `cards` | `id serial`, `cc_num varchar(50)`, `holder_id int` | PK `id`; уникально `cc_num`; FK `holder_id -> holders` | одна карта | INSERT новых |
+| `cities` | `id serial`, `city varchar(30)`, `state varchar(2)`, `city_pop int` | PK `id`; уникально `(city, state)` | один город | INSERT новых |
+| `merchants` | `id serial`, `merchant varchar(50)`, `street varchar(100)`, `city_id int`, `merch_lat`, `merch_long double`, `merch_zipcode int` | PK `id`; уникально `(merchant, merch_lat, merch_long)`; FK `city_id -> cities` | один мерчант | INSERT новых |
+| `categories` | `id serial`, `category varchar(20)` | PK `id`; уникально `category` | одна категория | INSERT новых |
+| `transactions` | `id serial`, `amt numeric(20,10)`, `trans_num varchar(100)`, `unix_time int`, `is_fraud int`, `lat`, `long double`, `card_id int`, `merchant_id int`, `category_id int`, `trans_year`, `trans_month`, `trans_day int`, `trans_time time`, `part_day varchar(50)`, `load_id int` | PK `id`; уникально `trans_num`; FK на `cards`, `merchants`, `categories`, `load_log` | одна транзакция | INSERT новых, `ON CONFLICT (trans_num) DO NOTHING` |
+| `load_log` | `id serial`, `business_date timestamp`, `rows_generated int`, `rows_inserted int` | PK `id`; уникально `business_date` | один загруженный пакет | INSERT записи на каждый запуск |
+
+## 4. Способ загрузки: инкрементальная (слой ODS)
+
+- **Источник append-only**: транзакции это неизменяемые факты, поэтому обновления и удаления
+  существующих записей источником не предполагаются.
+- **Бизнес-ключ**: `trans_num` для транзакций; для справочников свои уникальные ключи (см. таблицу выше).
+- **Отбор новых записей**: источник отдаёт полный срез пакета, новые строки выделяются
+  сравнением по ключу: вставка делается с `ON CONFLICT ... DO NOTHING`, уже загруженные записи не дублируются.
+  Инкремент реализован на слое ODS (`load.sql`).
+- **Прогресс**: каждый запуск пишет запись в `load_log` (`business_date` = `logical_date` запуска,
+  число сгенерированных и загруженных строк).
+- **Опоздавшие записи**: попадают в базу как новые ключи при следующем запуске.
+- **Удаления и обновления**: не обрабатываются (см. раздел 8).
+
+## 5. Запуск
+
+Требования: Docker, Docker Compose, свободные порты `8080` (Airflow) и `5433` (PostgreSQL).
+
+1. Скопировать настройки: `cp .env.example .env` и заполнить значения
+   (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_NAME`, `AIRFLOW_USER`, `AIRFLOW_PASSWORD`).
+   Файл `.env` в Git не попадает (см. `.gitignore`).
+2. Поднять Airflow и PostgreSQL: `docker compose -f hw2/docker-compose.yaml up -d --build`.
+   (Отдельный `docker-compose.yml` в корне `hw2/` поднимает только PostgreSQL.)
+3. Для первичной загрузки данных выполнить `notebooks/etl.ipynb`.
+4. Открыть Airflow UI `http://localhost:8080`, включить DAG `hw2` и нажать Trigger DAG.
+5. Дождаться статуса `success` у всех четырёх задач.
+
+Параметры запуска: `batch_size` (по умолчанию 32), остальные настройки берутся из переменных окружения.
+
+## 6. Как прочитать результат каждого слоя
+
+STG (чтобы данные не удалялись, закомментировать `DROP TABLE "all"` в `log.sql`):
+
+```sql
+SELECT count(*) FROM "all";
+SELECT * FROM "all" LIMIT 10;
+```
+
+ODS:
+
+```sql
+SELECT count(*), count(DISTINCT trans_num) FROM transactions;
+SELECT * FROM load_log ORDER BY id;
+SELECT * FROM transactions WHERE load_id = 2 LIMIT 10;
+```
+
+## 7. Повторный запуск и проверки качества
+
+### Повторный запуск на одном входе
+
+Вход: <УКАЗАТЬ: файл / параметры datagen, при которых данные одинаковые>.
+
+| Момент | `count(*)` в `transactions` | `count(DISTINCT trans_num)` |
 |---|---|---|
-| `holders` | `holder_id` | INSERT новых |
-| `cards` | `id` | INSERT новых |
-| `transactions` | `id` | INSERT новых |
-| `load_log` | `id` | INSERT новых |
-| `categories` | `id` | INSERT новых |
-| `cities` | `id` | INSERT новых |
-| `merchants` | `id` | INSERT новых |
+| После запуска 1 | <ЧИСЛО> | <ЧИСЛО> |
+| После запуска 2 (тот же вход) | <ЧИСЛО, должно совпасть> | <ЧИСЛО> |
 
+Скриншоты: <вставить>.
 
+### Демонстрация дедупликации внутри пакета
 
-## 3. Способ загрузки (инкрементальная загрузка)
+Генератор выдаёт повторяющиеся номера транзакций. В `transform` их делают уникальными строкой
 
-Выбран **инкрементальный** способ загрузки на уровне ODS:
-
-- **Ключ дедупликации** — бизнес-ключ таблицы (`id` для таблиц).
-- **Механизм** — механизм обновления данных описан в файлах `load.sql` и `log.sql`.
-- **Прогресс** — фиксируется в таблице `load_log`: на каждый обработанный
-  пакет пишется запись с метаданными ( число строк,
-  время загрузки). При следующем запуске уже загруженные записи отсекаются
-  через `ON CONFLICT DO NOTHING`.
-
-- **Демонстрация** — в разделе 5 показаны результаты двух запусков на
-  разных пакетах и повторного запуска одного из них.
-
-## 4. Воспроизводимость и запуск
-
-### Требования
-- Docker + Docker Compose
-- Свободные порты: `8080` (Airflow UI), `5432` (Postgres)
-
-### Переменные окружения
-Скопируйте шаблон и заполните:
-
-```bash
-cp .env.example .env
-```
-
-`.env.example`:
-```env
-DB_HOST =...
-DB_PORT = ...
-DB_USER = ...
-DB_PASS = ...
-DB_NAME = ...
-AIRFLOW_USER=...
-AIRFLOW_PASSWORD=...
-```
-
-
-
-### Запуск
-```bash
-docker compose -f hw2/docker-compose.yaml up -d --build
-```
-
-Airflow UI: `http://localhost:8080` (логин/пароль — по умолчанию
-`airflow`/`airflow`, если не переопределены).
-
-### Запуск DAG
-1. В UI включите DAG `hw2` (тумблер слева).
-2. Нажмите **Trigger DAG** (▶).
-3. Дождитесь статуса `success` всех задач.
-
-
-### Как прочитать результат из каждого слоя
-
-#### STG
-
-Чтобы читать данные с этого слоя, нужно сначала отключить затирание таблицы: для этого в скрипте log.load нужно закомментировать строку DROP TABLE "all".  Затем можно отркыть pgAdmin подключиться к серверу указанному в .env и  читать данные так: SELECT * FROM "all" .
-
-#### ODS
-
-SELECT count(*) FROM transactions;
-
-
-## 5. Проверки качества данных
-
-`card_id INTEGER NOT NULL`
-`business_date TIMESTAMP UNIQUE NOT NULL`
-
-
+```python
 df['trans_num'] = df['trans_num'].astype(str) + '_' + df.groupby('trans_num').cumcount().astype(str)
+```
 
+Если строку закомментировать, пакет содержит дубли, но в ODS они не попадают:
+в `load_log` `rows_generated = 6276`, `rows_inserted = 4482`, в `transactions` для этого пакета 4482 строки.
 
+![код](image-7.png)
+![граф DAG](image-8.png)
+![load_log](image-9.png)
+![результат](image-10.png)
 
-###  Демонстрация успешного запуска и демонстрация срабатывания проверки
+### Проверки качества
 
-#### Создание базы
+Проверки заданы ограничениями в БД и срабатывают при загрузке:
 
+- `card_id NOT NULL` в `transactions`;
+- `UNIQUE (trans_num)` в `transactions`, `UNIQUE (business_date)` в `load_log`;
+- `CHECK (gender IN ('M','F'))`, `CHECK (amt >= 0)`, `CHECK (zip >= 0)`, `CHECK (is_fraud IN (0,1))`.
 
-![alt text](image-1.png)
+Нарушение приводит к ошибке SQL и статусу `failed` у задачи. <ДОБАВИТЬ: скриншот нарушения и
+(желательно) отдельную задачу quality_check с SQL-проверками.>
 
-![alt text](image-2.png)
+## 8. Ограничения и возможные улучшения
 
+- Не обрабатываются обновления существующих записей и удаления (источник считается append-only).
+- Нет истории изменений сущностей (SCD2) и dbt.
+- `load_id` проставляется отдельным `UPDATE` по `trans_num`, поэтому у ранее загруженных строк он
+  может перезаписываться. Улучшение: проставлять `load_id` прямо в `INSERT`.
+- Добавить отдельную задачу `quality_check` в DAG.
 
-#### Первый запуск
-
-![alt text](image-3.png)
-
-![alt text](image-4.png)  
-
-
-![alt text](image-5.png)
-
-
-#### Второй запуск 
-Изначально скрипт datagen генерирует одинаковые тразакции. Это строчка в коде делает номер транзакции уникальными (как и все транзакции - это сделано просто для примера), если ее закоммнетировать, то соответственно будут дубли, но они в базу не запишутся))
-
-![alt text](image-7.png)
-
-
-
-![alt text](image-8.png)
-
-
-![alt text](image-9.png)  
-
-![alt text](image-10.png)
-
-## 6. Структура репозитория
+## 9. Структура репозитория
 
 ```
 DE/
@@ -181,7 +187,8 @@ DE/
 ║   │   ├── config.py               # конфиг пайплайна                      ║
 ║   │   ├── docker-compose.yaml     # Airflow + Postgres                    ║
 ║   │   ├── load.sql                # STG → ODS (ON CONFLICT DO NOTHING)    ║
-║   │   ├── log.sql                 # работа с load_log                     ║
+║   │   ├── log.sql                 # работа с load_log
+║   │	├── env.example
 ║   │   └── requirements.txt        # Python-зависимости                    ║
 ║   │                                                                       ║
 ║   ├── init/                                                               ║
@@ -211,7 +218,3 @@ DE/
 │
 └── test.ipynb
 ```
-
-## 10. Ограничения и возможные улучшения
-
-- нет обработки опоздавших записей, добавить историю изменений сущности
