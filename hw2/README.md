@@ -2,7 +2,7 @@
 
 Пайплайн извлекает исходные CSV, раскладывает их по слоям **STG → ODS**
 и загружает в целевую БД под управлением Airflow. Воспроизводится одной
-командой через `docker compose`. CSV каждый раз получается генерацией данных скриптом datagen в папке Sparkov_Data_Generation.  Перед работой у вас должны быть уже создана база данных, если необходимо, куда будут догружаться данные. Создать базу можно через docker-compose, лежащий в паке hw2. Первые данные можно скачать в ноутбуке etl в папке notebooks. docker-compose для запуска airflow лежит в папке hw2\hw2
+командой через `docker compose`. CSV каждый раз получается генерацией данных скриптом datagen в папке Sparkov_Data_Generation.  Перед работой у вас должна  быть уже создана база данных, если необходимо, куда будут догружаться данные. Создать базу можно через docker-compose, лежащий в паке hw2 (но не в паке hw2\hw2). Первые данные можно скачать в ноутбуке etl в папке notebooks. docker-compose для запуска airflow лежит в папке hw2\hw2
 
 ## 1. Архитектура и слои
 
@@ -170,18 +170,57 @@ docker compose exec postgres psql -U de -d de_hw2 -c \
 ## 7. Структура репозитория
 
 ```
-.
-├── hw2/
-│   ├── docker-compose.yaml   # Airflow + Postgres
-│   ├── dags/
-│   │   └── hw2.py            # DAG: gen_data → transform → create_table_all → load_data_totable
-│   ├── sql/
-│   │   ├── load.sql          # загрузка STG → ODS (ON CONFLICT DO NOTHING)
-│   │   └── check.sql         # проверки качества
-│   └── data/raw/             # исходные CSV
-├── .env.example
+DE/
+│
+├── .vscode/
+│
+├── Sparkov_Data_Generation/
+│
+├── hw1/
+│
+╔══════════════════════════════════════════════════════════════════════════╗
+║ 🟦  hw2/                                                                 ║
+║                                                                          ║
+║   ├── hw2/                        # вложенная папка с кодом пайплайна   ║
+║   │   ├── dags/                                                          ║
+║   │   │   └── hw2.py              # DAG: gen_data → transform →         ║
+║   │   │                           #   create_table_all → load_data_totable║
+║   │   ├── init/                                                          ║
+║   │   │   └── init.sql            # DDL/инициализация БД                ║
+║   │   ├── Dockerfile              # образ Airflow                       ║
+║   │   ├── config.py               # конфиг пайплайна                    ║
+║   │   ├── docker-compose.yaml     # Airflow + Postgres                  ║
+║   │   ├── load.sql                # STG → ODS (ON CONFLICT DO NOTHING)  ║
+║   │   ├── log.sql                 # работа с load_log                   ║
+║   │   └── requirements.txt        # Python-зависимости                  ║
+║   │                                                                      ║
+║   ├── init/                                                              ║
+║   │   └── init.sql                # ещё один init-скрипт                ║
+║   │                                                                      ║
+║   ├── notebooks/                                                         ║
+║   │   └── etl.ipynb               # исследовательский ноутбук ETL       ║
+║   │                                                                      ║
+║   ├── src/                                                               ║
+║   │   └── hw1/                                                           ║
+║   │       └── __init__.py                                                ║
+║   │                                                                      ║
+║   ├── .gitignore                                                         ║
+║   ├── .python-version                                                    ║
+║   ├── README.md                   # документация пайплайна              ║
+║   ├── check.sql                   # проверки качества (unique/not_null)  ║
+║   ├── docker-compose.yml          # альтернативный compose-файл         ║
+║   ├── image.png                   # скриншот/схема                      ║
+║   ├── load.sql                    # ещё один load.sql (в корне hw2)     ║
+║   ├── pyproject.toml              # управление зависимостями (uv)       ║
+║   ├── scema-1.png                 # схема данных                         ║
+║   ├── scema.png                   # схема данных                         ║
+║   └── uv.lock                     # lock-файл зависимостей              ║
+║                                                                          ║
+╚══════════════════════════════════════════════════════════════════════════╝
+│
 ├── .gitignore
-└── README.md
+│
+└── test.ipynb
 ```
 
 ## 10. Ограничения и возможные улучшения
