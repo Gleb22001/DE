@@ -127,22 +127,43 @@ df['trans_num'] = df['trans_num'].astype(str) + '_' + df.groupby('trans_num').cu
 [Вставьте скриншот/лог успешного прогона, где все проверки прошли.]
 
 ### Демонстрация срабатывания проверки
-Чтобы показать, что проверка реально работает, намеренно вставьте дубль
-`trans_num` в STG и перезапустите DAG:
 
-```bash
-docker compose exec postgres psql -U de -d de_hw2 -c \
-  "INSERT INTO stg_transactions SELECT * FROM stg_transactions LIMIT 1;"
-```
+#### Создание базы
 
-После повторного запуска задача `load_data_totable` должна упасть с
-сообщением вида:
 
-```
-[QUALITY] duplicate trans_num: 1
-```
+![alt text](image-1.png)
 
-[Вставьте лог падения.]
+![alt text](image-2.png)
+
+
+#### Первый запуск
+
+![alt text](image-3.png)
+
+![alt text](image-4.png)  
+
+
+![alt text](image-5.png)
+
+
+#### Второй запуск 
+Изначально скрипт datagen генерирует одинаковые тразакции. Это строчка в коде делает номер транзакции уникальными (как и все транзакции - это сделано просто для примера), если ее закоммнетировать, то соответственно будут дубли, но они в базу не запишутся))
+
+![alt text](image-7.png)
+
+
+
+![alt text](image-8.png)
+
+
+![alt text](image-9.png)  
+
+![alt text](image-10.png)
+
+#### Первый запуск
+
+
+
 
 ## 6. Идемпотентность и повторный запуск
 

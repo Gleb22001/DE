@@ -1,6 +1,6 @@
 -- 1) батч в load_log
 INSERT INTO load_log (business_date, rows_generated, rows_inserted)
-VALUES (%(business_date)s::timestamp, (SELECT COUNT(*) FROM "all"),   (SELECT COUNT(*) FROM "all"))
+VALUES (%(business_date)s::timestamp, (SELECT COUNT(*) FROM "all"),   (SELECT COUNT(DISTINCT trans_num) FROM "all"))
 ON CONFLICT (business_date) DO NOTHING;
 --%(business_date)s - это синтаксис psycopg2
 -- 2) проставляем load_id в уже вставленные transactions
