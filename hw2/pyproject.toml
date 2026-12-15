@@ -1,5 +1,5 @@
 [project]
-name = "hw1"
+name = "hw_sec"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
@@ -14,7 +14,8 @@ dependencies = [
     "pandas>=3.1.2",
     "psycopg2>=2.9.13",
     "pydantic-settings>=2.16.3",
-    "python-dotenv>=1.2.4"
+    "python-dotenv>=1.2.4",
+     "six",
 ]
 
 [project.scripts]
