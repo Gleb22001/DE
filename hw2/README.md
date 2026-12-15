@@ -2,7 +2,7 @@
 
 Пайплайн извлекает исходные CSV, раскладывает их по слоям **STG → ODS**
 и загружает в целевую БД под управлением Airflow. Воспроизводится одной
-командой через `docker compose`.
+командой через `docker compose`. CSV каждый раз получается генерацией данных скриптом datagen в папке Sparkov_Data_Generation.  Перед работой у вас должны быть уже создана база данных, если необходимо, куда будут догружаться данные. Создать базу можно через docker-compose, лежащий в паке hw2. Первые данные можно скачать в ноутбуке etl в папке notebooks. docker-compose для запуска airflow лежит в папке hw2\hw2
 
 ## 1. Архитектура и слои
 
@@ -16,8 +16,8 @@ gen_data → transform → create_table_all → load_data_totable
 | Задача | Слой | Что делает |
 |---|---|---|
 | `gen_data` | source | Генерирует/кладёт исходные CSV (holders, cards, transactions, …) в `data/raw/` |
-| `transform` | STG | Чистит и типизирует сырые данные, приводит к структуре STG-таблиц |
-| `create_table_all` | DDL | Создаёт таблицы STG и ODS (идемпотентно: `CREATE TABLE IF NOT EXISTS`) |
+| `transform` | STG | Чистит и типизирует сырые данные |
+| `create_table_all` | DDL | Создаёт таблицы STG и ODS |
 | `load_data_totable` | ODS | Загружает подготовленные данные в целевые таблицы через `load.sql` |
 
 ### Слои и их назначение
@@ -26,41 +26,41 @@ gen_data → transform → create_table_all → load_data_totable
 обрезка пробелов, нормализация дат. Используется как «буфер» перед загрузкой
 в ODS. Перезаписывается полностью на каждом запуске.
 
-**ODS (operational data store)** — целевые таблицы с бизнес-ключами и
-ограничениями. Здесь применяется инкрементальная загрузка (см. раздел 3).
+**ODS (operational data store)** — целевые таблицы с суррогатными
+первичными ключами (`id` / `*_id`) и ограничениями.
 
 ## 2. Модель данных
 
 ### STG-таблицы
-| Таблица | Назначение | Гранулярность |
-|---|---|---|
-| `stg_holders` | Держатели карт | 1 строка = 1 держатель (`client_id`) |
-| `stg_cards` | Карты | 1 строка = 1 карта (`card_num`) |
-| `stg_transactions` | Транзакции | 1 строка = 1 транзакция (`trans_num`) |
-| `stg_[mcc]` | Справочник MCC *(если есть)* | 1 строка = 1 код MCC |
+
+В данном проекте используем одну таблицу `all`, в которую после предобработки загружаем сырые данные в неизменном виде, затем из этой таблицы заполнются все остальные (в том числе таблица с логами). Так как данные накапливаются,то после каждой загрузки таблица удалется.
 
 ### ODS-таблицы
-| Таблица | Ключ | Правило обновления |
+| Таблица | PK | Правило обновления |
 |---|---|---|
-| `holders` | `client_id` (PK) | INSERT новых, UPSERT изменённых |
-| `cards` | `card_num` (PK) | INSERT новых, UPSERT изменённых |
-| `transactions` | `trans_num` (PK) | INSERT только новых (`ON CONFLICT DO NOTHING`) |
-| `[load_log]` *(если есть)* | `[batch_id]` | Лог обработанных пакетов |
+| `holders` | `holder_id` | INSERT новых |
+| `cards` | `id` | INSERT новых |
+| `transactions` | `id` | INSERT новых |
+| `load_log` | `id` | INSERT новых |
+| `categories` | `category_id` | INSERT новых |
+| `cities` | `id` | INSERT новых |
+| `merchants` | `id` | INSERT новых |
 
-> Заполните колонки «Ключ» и «Правило обновления» фактическими значениями
-> из вашего `load.sql` и `hw2.py`.
+
 
 ## 3. Способ загрузки (инкрементальная загрузка)
 
 Выбран **инкрементальный** способ загрузки на уровне ODS:
 
-- **Ключ дедупликации** — бизнес-ключ таблицы (`trans_num` для транзакций,
-  `card_num` для карт, `client_id` для держателей).
-- **Механизм** — `INSERT ... ON CONFLICT (<key>) DO NOTHING` в `load.sql`.
-  Повторная загрузка того же пакета не создаёт дублей.
-- **Прогресс** — [опишите, как храните прогресс: таблица `load_log`,
-  `business_date`, watermark по `trans_date` и т.п.]. Опоздавшие записи
-  [опишите: обрабатываются повторно / отбрасываются / попадают в DLQ].
+- **Ключ дедупликации** — бизнес-ключ таблицы (`id` для таблиц).
+- **Механизм** — механизм обновления данных описан в файлах `load.sql` и `log.sql`.
+- **Прогресс** — фиксируется в таблице `load_log`: на каждый обработанный
+  пакет пишется запись с метаданными (имя файла/пакета, число строк,
+  время загрузки). При следующем запуске уже загруженные записи отсекаются
+  через `ON CONFLICT DO NOTHING`.
+- **Опоздавшие записи** — обрабатываются повторно: `ON CONFLICT DO NOTHING`
+  гарантирует, что уже загруженные строки не продублируются, а новые записи
+  из «опоздавшего» пакета будут добавлены.
 - **Демонстрация** — в разделе 6 показаны результаты двух запусков на
   разных пакетах и повторного запуска одного из них.
 
@@ -68,7 +68,7 @@ gen_data → transform → create_table_all → load_data_totable
 
 ### Требования
 - Docker + Docker Compose
-- Свободные порты: [8080] (Airflow UI), [5432] (Postgres)
+- Свободные порты: `8080` (Airflow UI), `5432` (Postgres)
 
 ### Переменные окружения
 Скопируйте шаблон и заполните:
@@ -79,15 +79,16 @@ cp .env.example .env
 
 `.env.example`:
 ```env
-POSTGRES_USER=de
-POSTGRES_PASSWORD=de
-POSTGRES_DB=de_hw2
-POSTGRES_HOST=postgres
-POSTGRES_PORT=5432
-AIRFLOW__CORE__LOAD_EXAMPLES=False
+DB_HOST =...
+DB_PORT = ...
+DB_USER = ...
+DB_PASS = ...
+DB_NAME = ...
+AIRFLOW_USER=...
+AIRFLOW_PASSWORD=...
 ```
 
-> Реальный `.env` в Git не коммитится (добавлен в `.gitignore`).
+
 
 ### Запуск
 ```bash
@@ -102,17 +103,12 @@ Airflow UI: `http://localhost:8080` (логин/пароль — по умолч
 2. Нажмите **Trigger DAG** (▶).
 3. Дождитесь статуса `success` всех задач.
 
-Либо через CLI:
-```bash
-docker compose exec airflow-scheduler \
-  airflow dags trigger hw2
-```
 
 ### Как прочитать результат из каждого слоя
 ```bash
 # STG
-docker compose exec postgres psql -U de -d de_hw2 -c \
-  "SELECT count(*) FROM stg_transactions;"
+
+Чтобы читать данные с этого слоя, нужно сначала отключить затирание таблицы: для этого в скрипте log.load нужно закомментировать строку DROP TABLE "all".  Затем можно отркыть pgAdmin подключиться к серверу указанному в .env и  читать данные так: SELECT * FROM transactions .
 
 # ODS
 docker compose exec postgres psql -U de -d de_hw2 -c \
@@ -121,17 +117,11 @@ docker compose exec postgres psql -U de -d de_hw2 -c \
 
 ## 5. Проверки качества данных
 
-Проверки выполняются **внутри пайплайна** (в задаче `[load_data_totable /
-отдельной задаче check]`). При критической ошибке задача падает
-(`raise ValueError` / ненулевой exit code), и DAG помечается как `failed`.
+`card_id INTEGER NOT NULL`
+`business_date TIMESTAMP UNIQUE NOT NULL`
 
-Реализованные проверки (минимум две):
 
-| # | Проверка | Таблица | Правило | Реакция |
-|---|---|---|---|---|
-| 1 | `unique` | `transactions` | `trans_num` уникален | fail задачи |
-| 2 | `not_null` | `transactions` | `cc_num`, `amt`, `trans_date` не NULL | fail задачи |
-| 3 | `[not_null]` | `cards` | `card_num`, `client_id` не NULL | fail задачи |
+df['trans_num'] = df['trans_num'].astype(str) + '_' + df.groupby('trans_num').cumcount().astype(str)
 
 ### Демонстрация успешного запуска
 [Вставьте скриншот/лог успешного прогона, где все проверки прошли.]
@@ -145,8 +135,8 @@ docker compose exec postgres psql -U de -d de_hw2 -c \
   "INSERT INTO stg_transactions SELECT * FROM stg_transactions LIMIT 1;"
 ```
 
-После повторного запуска задача `[check/load_data_totable]` должна упасть
-с сообщением вида:
+После повторного запуска задача `load_data_totable` должна упасть с
+сообщением вида:
 
 ```
 [QUALITY] duplicate trans_num: 1
@@ -159,10 +149,13 @@ docker compose exec postgres psql -U de -d de_hw2 -c \
 Пайплайн идемпотентен: повторный запуск на тех же входных данных не
 изменяет число строк в ODS.
 
-| Запуск | `count(*) transactions` | `count(distinct trans_num)` | Дубли |
+| Запуск | `count(*) transactions` | `count(DISTINCT trans_num)` | Дубли |
 |---|---|---|---|
 | 1-й | [N] | [N] | 0 |
 | 2-й (повтор) | [N] | [N] | 0 |
+
+> `trans_num` — бизнес-ключ транзакции, по нему проверяем отсутствие дублей
+> в ODS, несмотря на суррогатный PK `id`.
 
 Команда для проверки:
 ```bash
@@ -172,16 +165,9 @@ docker compose exec postgres psql -U de -d de_hw2 -c \
 
 [Вставьте фактические цифры после прогона.]
 
-## 7. SCD2 (дополнительно)
 
-[Если реализовано — опишите: для какого измерения (`holders` / `merchants`),
-какие поля добавлены (`valid_from`, `valid_to`, `is_current`), как
-определяется изменение атрибутов и как закрывается предыдущая версия.
-Приложите пример: две версии одной записи с разными `valid_from`/`valid_to`.]
 
-Если SCD2 не реализовано — удалите этот раздел.
-
-## 8. Структура репозитория
+## 7. Структура репозитория
 
 ```
 .
@@ -198,9 +184,7 @@ docker compose exec postgres psql -U de -d de_hw2 -c \
 └── README.md
 ```
 
-> Скорректируйте пути под фактическую структуру вашего репозитория.
-
-## 9. Ограничения и возможные улучшения
+## 10. Ограничения и возможные улучшения
 
 - [Опишите: например, нет обработки опоздавших записей, нет DLQ,
   проверки реализованы на SQL без Great Expectations и т.п.]
