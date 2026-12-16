@@ -41,7 +41,7 @@ datagen (CSV) -> transform -> STG: "all" -> ODS: holders, cards, cities,
                                                    transactions, load_log
 ```
 
-![схема](scema.png)
+![схема](schema.png)
 
 ### STG (staging)
 
