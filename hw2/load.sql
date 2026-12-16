@@ -49,9 +49,7 @@ CREATE INDEX IF NOT EXISTS idx_categories_join ON categories (COALESCE(category:
 -- 4. ВСТАВКА ДАННЫХ
 -- =====================================================================
 
-INSERT INTO load_log(business_date, rows_generated, rows_inserted)
-VALUES (CURRENT_TIMESTAMP, (SELECT COUNT(*) FROM "all"), (SELECT COUNT(*) FROM "all"))
-ON CONFLICT (business_date) DO NOTHING;
+
 
 
 
@@ -86,6 +84,14 @@ INSERT INTO categories(category)
     SELECT category FROM "all"
     ON CONFLICT (category) DO NOTHING;
 
+INSERT INTO load_log(business_date, rows_generated, holders_inserted,cards_inserted, cities_inserted,
+ merchants_inserted, categories_inserted, trans_inserted )
+VALUES (CURRENT_TIMESTAMP, (SELECT COUNT(*) FROM "all"), (SELECT COUNT(*) FROM holders),
+(SELECT COUNT(*) FROM cards), (SELECT COUNT(*) FROM cities),
+(SELECT COUNT(*) FROM merchants), (SELECT COUNT(*) FROM categories),
+(SELECT COUNT(*) FROM "all"))
+ON CONFLICT (business_date) DO NOTHING;
+
 
 INSERT INTO transactions(amt, trans_num, unix_time, is_fraud, lat, long, card_id, merchant_id, category_id, trans_year,
   trans_month, trans_day, trans_time, part_day, load_id)
@@ -103,6 +109,9 @@ INSERT INTO transactions(amt, trans_num, unix_time, is_fraud, lat, long, card_id
     JOIN categories 
       ON COALESCE("all".category::text, '__NULL__') = COALESCE(categories.category::text, '__NULL__')
     ON CONFLICT (trans_num) DO NOTHING;
+
+
+
 
 DROP TABLE "all"; 
 

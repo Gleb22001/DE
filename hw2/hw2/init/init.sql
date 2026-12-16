@@ -55,7 +55,12 @@ CREATE TABLE IF NOT EXISTS load_log (
     id            SERIAL,
     business_date TIMESTAMP UNIQUE NOT NULL,
     rows_generated INT,
-    rows_inserted INT,
+    holders_inserted INT,
+    cards_inserted INT,
+    cities_inserted INT,
+    merchants_inserted INT,
+    categories_inserted INT,
+    trans_inserted INT,
     PRIMARY KEY(id)
 );
 

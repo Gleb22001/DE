@@ -47,7 +47,8 @@ def hw2():
                 python, "datagen.py",
                 "-n", "40",
                 "-o", str(out_dir),
-                "01-01-2022", "01-31-2022"
+                "01-01-2022", "01-31-2022",
+                "-seed", "42"
             ],
             cwd=repo,
             capture_output=True,
@@ -156,11 +157,14 @@ def hw2():
         sql_load = (base_path / "load.sql").read_text(encoding="utf-8")
         
         with conn, conn.cursor() as cur:
-            cur.execute(sql_load)
+            business_date_literal = business_date.strftime("%Y-%m-%d %H:%M:%S")
+            sql_load = sql_load.replace("%(business_date)s", f"'{business_date_literal}'")
+            cur.execute(sql_load)   # БЕЗ второго аргумента!
+            # cur.execute(sql_load,  {"business_date": business_date})
             
-        sql_log = (base_path / "log.sql").read_text(encoding="utf-8")
-        with conn, conn.cursor() as cur:
-            cur.execute(sql_log, {"business_date": business_date})
+        # sql_log = (base_path / "log.sql").read_text(encoding="utf-8")
+        # with conn, conn.cursor() as cur:
+        #     cur.execute(sql_log, {"business_date": business_date})
     
     gen_data() >> transform() >> create_table_all() >> load_data_totable()
 
