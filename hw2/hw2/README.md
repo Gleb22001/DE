@@ -1,5 +1,7 @@
 # ДЗ2. Хранилище банковских транзакций и оркестрация в Apache Airflow
 
+
+
 Пайплайн берёт CSV с транзакциями, раскладывает данные по слоям **STG -> ODS**
 и загружает их в PostgreSQL под управлением Airflow (DAG `hw2`).
 
@@ -68,7 +70,7 @@ datagen (CSV) -> transform -> STG: "all" -> ODS: holders, cards, cities,
 | `merchants` | `id serial`, `merchant varchar(50)`, `street varchar(100)`, `city_id int`, `merch_lat`, `merch_long double`, `merch_zipcode int` | PK `id`; уникально `(merchant, merch_lat, merch_long)`; FK `city_id -> cities` | один мерчант | INSERT новых |
 | `categories` | `id serial`, `category varchar(20)` | PK `id`; уникально `category` | одна категория | INSERT новых |
 | `transactions` | `id serial`, `amt numeric(20,10)`, `trans_num varchar(100)`, `unix_time int`, `is_fraud int`, `lat`, `long double`, `card_id int`, `merchant_id int`, `category_id int`, `trans_year`, `trans_month`, `trans_day int`, `trans_time time`, `part_day varchar(50)`, `load_id int` | PK `id`; уникально `trans_num`; FK на `cards`, `merchants`, `categories`, `load_log` | одна транзакция | INSERT новых, `ON CONFLICT (trans_num) DO NOTHING` |
-| `load_log` | `id serial`, `business_date timestamp`, `rows_generated int`, `rows_inserted int` | PK `id`; уникально `business_date` | один загруженный пакет | INSERT записи на каждый запуск |
+| `load_log` | `id serial`, `business_date timestamp NOT NULL`, `rows_generated int`, `holders_inserted int`, `cards_inserted int`, `cities_inserted int`, `merchants_inserted int`, `categories_inserted int`, `trans_inserted int` | PK `id`; UNIQUE `business_date` | один загруженный пакет с разбивкой по таблицам | INSERT одной строки на каждый запуск |
 
 ## 4. Способ загрузки: инкрементальная (слой ODS)
 
@@ -85,7 +87,23 @@ datagen (CSV) -> transform -> STG: "all" -> ODS: holders, cards, cities,
 
 ## 5. Запуск
 
+
+База до запуска:
+
+![alt text](image-11.png)
+
+#### Первый запуск
+
+
+![alt text](image-12.png)  
+
+![alt text](image-13.png) 
+
+![alt text](image-14.png)
+
+
 Требования: Docker, Docker Compose, свободные порты `8080` (Airflow) и `5433` (PostgreSQL).
+
 
 1. Скопировать настройки: `cp .env.example .env` и заполнить значения
    (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_NAME`, `AIRFLOW_USER`, `AIRFLOW_PASSWORD`).
@@ -119,14 +137,27 @@ SELECT * FROM transactions WHERE load_id = 2 LIMIT 10;
 
 ### Повторный запуск на одном входе
 
-Вход: <УКАЗАТЬ: файл / параметры datagen, при которых данные одинаковые>.
+Закоммену удаление csv и сделаю еще один прогон:
 
-| Момент | `count(*)` в `transactions` | `count(DISTINCT trans_num)` |
-|---|---|---|
-| После запуска 1 | <ЧИСЛО> | <ЧИСЛО> |
-| После запуска 2 (тот же вход) | <ЧИСЛО, должно совпасть> | <ЧИСЛО> |
+![alt text](image-15.png) 
 
-Скриншоты: <вставить>.
+
+![alt text](image-16.png)  
+
+
+Затем закомменчу такси по генерации данных и их трансформации и сделаю еще один прогон:
+
+![alt text](image-17.png) 
+
+Те же строки не вставились:
+
+![alt text](image-18.png)
+
+
+![alt text](image-19.png)
+
+
+
 
 ### Демонстрация дедупликации внутри пакета
 
@@ -187,8 +218,9 @@ DE/
 ║   │   ├── config.py               # конфиг пайплайна                      ║
 ║   │   ├── docker-compose.yaml     # Airflow + Postgres                    ║
 ║   │   ├── load.sql                # STG → ODS (ON CONFLICT DO NOTHING)    ║
-║   │   ├── log.sql                 # работа с load_log
+║   │   ├── log.sql                 # работа с load_log                     ║
 ║   │	├── env.example
+║   │   ├── README.md
 ║   │   └── requirements.txt        # Python-зависимости                    ║
 ║   │                                                                       ║
 ║   ├── init/                                                               ║
